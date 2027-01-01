@@ -400,7 +400,15 @@ export interface MediaProxyDeps {
   store?: MediaProxyStore;
 }
 
-export function createMediaProxyHandlers(deps: MediaProxyDeps = {}) {
+export interface MediaProxyHandlers {
+  generate: (req: Request, res: Response) => Promise<void>;
+  webhook: (req: Request, res: Response) => void;
+  getJob: (req: Request, res: Response) => Promise<void>;
+  events: (req: Request, res: Response) => Promise<void>;
+  store: MediaProxyStore;
+}
+
+export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyHandlers {
   const getConfig = deps.getConfig ?? (() => resolveMediaProxyConfig());
   const fetchImpl = deps.fetchImpl ?? fetch;
   const store = deps.store ?? new MediaProxyStore();
