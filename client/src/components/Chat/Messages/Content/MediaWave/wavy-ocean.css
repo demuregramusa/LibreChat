@@ -1,0 +1,148 @@
+/* ChatDPI "Wavy Ocean" generative loading animation for LibreChat messages.
+ * Uses position: absolute; inset: 0 directly so unlayered CSS never overrides
+ * Tailwind utility layers, compositor-only keyframes, WCAG 2.2.2 pause control
+ * (.wavy-paused), and reduced-motion opt-in.
+ */
+
+.wavy-ocean-surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 85% at 18% 12%, rgba(56, 189, 248, 0.34), transparent 60%),
+    radial-gradient(100% 90% at 82% 88%, rgba(14, 165, 233, 0.36), transparent 62%),
+    linear-gradient(160deg, #062847 0%, #0b4a6f 48%, #073355 100%);
+}
+
+.wavy-ocean-layer {
+  position: absolute;
+  left: -25%;
+  width: 150%;
+  height: 150%;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.wavy-ocean-caustic {
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  left: -12%;
+  background:
+    radial-gradient(40% 24% at 30% 42%, rgba(125, 211, 252, 0.28), transparent 70%),
+    radial-gradient(36% 22% at 72% 58%, rgba(103, 232, 249, 0.24), transparent 70%),
+    radial-gradient(46% 28% at 50% 80%, rgba(56, 189, 248, 0.2), transparent 72%);
+  opacity: 0.9;
+}
+
+.wavy-ocean-band-a {
+  bottom: -26%;
+  opacity: 0.5;
+}
+
+.wavy-ocean-band-b {
+  bottom: -34%;
+  opacity: 0.36;
+}
+
+.wavy-ocean-band-c {
+  bottom: -42%;
+  opacity: 0.26;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wavy-ocean-caustic {
+    animation: wavy-ocean-drift 9s ease-in-out infinite alternate;
+  }
+
+  .wavy-ocean-band-a {
+    animation: wavy-ocean-swell-a 6.5s ease-in-out infinite alternate;
+  }
+
+  .wavy-ocean-band-b {
+    animation: wavy-ocean-swell-b 8.2s ease-in-out infinite alternate;
+  }
+
+  .wavy-ocean-band-c {
+    animation: wavy-ocean-swell-c 10.4s ease-in-out infinite alternate;
+  }
+
+  .wavy-ocean-sheen {
+    animation: wavy-ocean-sheen 4.8s ease-in-out infinite;
+  }
+}
+
+.wavy-paused .wavy-ocean-caustic,
+.wavy-paused .wavy-ocean-band-a,
+.wavy-paused .wavy-ocean-band-b,
+.wavy-paused .wavy-ocean-band-c,
+.wavy-paused .wavy-ocean-sheen {
+  animation-play-state: paused !important;
+}
+
+.wavy-ocean-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 24%,
+    rgba(224, 242, 254, 0.16) 48%,
+    rgba(186, 230, 253, 0.08) 54%,
+    transparent 74%
+  );
+  transform: translate3d(-100%, 0, 0);
+}
+
+@keyframes wavy-ocean-drift {
+  0% {
+    transform: translate3d(-3%, -2%, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(3%, 2%, 0) scale(1.06);
+  }
+}
+
+@keyframes wavy-ocean-swell-a {
+  0% {
+    transform: translate3d(-6%, 2%, 0);
+  }
+  100% {
+    transform: translate3d(6%, -3%, 0);
+  }
+}
+
+@keyframes wavy-ocean-swell-b {
+  0% {
+    transform: translate3d(7%, 0%, 0);
+  }
+  100% {
+    transform: translate3d(-7%, -4%, 0);
+  }
+}
+
+@keyframes wavy-ocean-swell-c {
+  0% {
+    transform: translate3d(-4%, -2%, 0);
+  }
+  100% {
+    transform: translate3d(5%, 3%, 0);
+  }
+}
+
+@keyframes wavy-ocean-sheen {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+    opacity: 0;
+  }
+}

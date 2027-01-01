@@ -409,6 +409,7 @@ const startServer = async () => {
   app.use('/api/agents/chat', agentStartupIngressMiddleware);
   app.use(metricsMiddleware);
   app.use(noIndex);
+  app.use('/api/media-proxy/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
   app.use(excludeRumBodyParser(express.json({ limit: '3mb' })));
   app.use(excludeRumBodyParser(express.urlencoded({ extended: true, limit: '3mb' })));
   app.use(handleJsonParseError);
@@ -523,6 +524,7 @@ const startServer = async () => {
 
   app.use('/api/tags', routes.tags);
   app.use('/api/mcp', routes.mcp);
+  app.use('/api/media-proxy', routes.mediaProxy);
   app.use('/api/rum', routes.rum);
 
   app.use('/metrics', metricsRouter);

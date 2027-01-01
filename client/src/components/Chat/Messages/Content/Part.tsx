@@ -59,6 +59,12 @@ import AgentHandoff from './AgentHandoff';
 import CodeAnalyze from './CodeAnalyze';
 import WebSearch from './WebSearch';
 import Image from './Image';
+import GenerativeMediaCard from './MediaWave/GenerativeMediaCard';
+import {
+  inferMediaTypeFromToolName,
+  isMediaToolName,
+  parseMediaCommand,
+} from './MediaWave/mediaCommandParser';
 import './toolCallSlots';
 
 const isFailedImageCall = (
@@ -407,10 +413,38 @@ const renderDefaultTool: ToolRenderer = ({
   />
 );
 
+const renderMediaWave: ToolRenderer = ({ toolCall, isSubmitting }) => {
+  const parsed = parseMediaCommand(toolCall.args ?? '');
+  const command = parsed ?? {
+    command: 'GENERATE_MEDIA' as const,
+    payload: {
+      media_type: inferMediaTypeFromToolName(toolCall.name),
+      prompt: 'Generating media…',
+      config: {
+        aspect_ratio: '16:9' as const,
+        motion_score: 5,
+        style: 'cinematic',
+      },
+      ui_instruction: 'trigger_wave_loading_animation' as const,
+    },
+  };
+  return (
+    <GenerativeMediaCard
+      command={command}
+      mode="tool"
+      toolOutput={typeof toolCall.output === 'string' ? toolCall.output : undefined}
+      isSubmitting={isSubmitting}
+    />
+  );
+};
+
 /** Calls a name alone cannot route: programmatic bash by its arguments, handoffs by prefix. */
 const matchTool = ({ name, args }: AgentToolCall): ToolRenderer | undefined => {
   if (isBashProgrammaticToolCall(name, args)) {
     return renderBashProgrammatic;
+  }
+  if (isMediaToolName(name)) {
+    return renderMediaWave;
   }
   if (name?.startsWith(Constants.LC_TRANSFER_TO_)) {
     return renderHandoff;
