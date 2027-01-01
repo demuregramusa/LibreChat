@@ -1,0 +1,55 @@
+name: Build ChatDPI LibreChat Wave Image (GHCR)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: chatdpi-librechat-image
+  cancel-in-progress: true
+
+jobs:
+  build-and-push:
+    name: Build & Push ghcr.io/demuregramusa/librechat (amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout LibreChat
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare .env for frontend build
+        run: cp .env.example .env
+
+      - name: Build and push linux/amd64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.multi
+          target: api-build
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/demuregramusa/librechat:chatdpi-wave
+            ghcr.io/demuregramusa/librechat:${{ github.sha }}
+          build-args: |
+            NODE_MAX_OLD_SPACE_SIZE=6144
+            BUILD_COMMIT=${{ github.sha }}
+            BUILD_BRANCH=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

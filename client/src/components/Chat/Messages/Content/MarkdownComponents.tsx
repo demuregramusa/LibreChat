@@ -15,6 +15,8 @@ import CodeBlock from '~/components/Messages/Content/CodeBlock';
 import useHasAccess from '~/hooks/Roles/useHasAccess';
 import { useFileDownload } from '~/data-provider';
 import { useLocalize } from '~/hooks';
+import GenerativeMediaCard from './MediaWave/GenerativeMediaCard';
+import { parseMediaCommand } from './MediaWave/mediaCommandParser';
 
 type TCodeProps = {
   inline?: boolean;
@@ -32,6 +34,16 @@ const isSingleLineCode = (children: React.ReactNode): boolean => {
   return false;
 };
 
+const extractCodeText = (children: React.ReactNode): string => {
+  if (typeof children === 'string') {
+    return children;
+  }
+  if (Array.isArray(children)) {
+    return children.map((child) => (typeof child === 'string' ? child : '')).join('');
+  }
+  return '';
+};
+
 export const code: React.ElementType = memo(function MarkdownCode({
   className,
   children,
@@ -40,14 +52,20 @@ export const code: React.ElementType = memo(function MarkdownCode({
     permissionType: PermissionTypes.RUN_CODE,
     permission: Permissions.USE,
   });
-  const match = /language-(\w+)/.exec(className ?? '');
+  const match = /language-([\w-]+)/.exec(className ?? '');
   const lang = match && match[1];
   const isMath = lang === 'math';
   const isMermaid = lang === 'mermaid';
+  const isGenerateMedia = lang === 'generate-media';
   const isSingleLine = isSingleLineCode(children);
+  const rawText = extractCodeText(children);
+  const mediaCommand =
+    isGenerateMedia || lang === 'json' || lang === 'JSON' ? parseMediaCommand(rawText) : null;
 
   const { getNextIndex, getNextMermaidIndex, resetCounter } = useCodeBlockContext();
-  const blockIndex = useRef(getNextIndex(isMath || isMermaid || isSingleLine)).current;
+  const blockIndex = useRef(
+    getNextIndex(isMath || isMermaid || isGenerateMedia || mediaCommand !== null || isSingleLine),
+  ).current;
   /* Mermaid fences do not consume a code-block index, so every one of them in a
    * message would otherwise share `blockIndex` and collapse onto a single
    * artifact id. They carry their own sequence instead. */
@@ -59,6 +77,13 @@ export const code: React.ElementType = memo(function MarkdownCode({
 
   if (isMath) {
     return <>{children}</>;
+  } else if (mediaCommand) {
+    return (
+      <GenerativeMediaCard
+        command={mediaCommand}
+        mode={mediaCommand.job_id ? 'job' : 'command'}
+      />
+    );
   } else if (isMermaid) {
     const content = typeof children === 'string' ? children : String(children);
     return (
@@ -89,11 +114,22 @@ export const codeNoExecution: React.ElementType = memo(function MarkdownCodeNoEx
   className,
   children,
 }: TCodeProps) {
-  const match = /language-(\w+)/.exec(className ?? '');
+  const match = /language-([\w-]+)/.exec(className ?? '');
   const lang = match && match[1];
+  const mediaCommand =
+    lang === 'generate-media' || lang === 'json' || lang === 'JSON'
+      ? parseMediaCommand(extractCodeText(children))
+      : null;
 
   if (lang === 'math') {
     return children;
+  } else if (mediaCommand) {
+    return (
+      <GenerativeMediaCard
+        command={mediaCommand}
+        mode={mediaCommand.job_id ? 'job' : 'command'}
+      />
+    );
   } else if (lang === 'mermaid') {
     const content = typeof children === 'string' ? children : String(children);
     return <Mermaid>{content}</Mermaid>;

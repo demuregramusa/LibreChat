@@ -5,6 +5,11 @@ import { useMessagePartsHost } from '~/Providers/MessagePartsHostContext';
 import MarkdownErrorBoundary from './MarkdownErrorBoundary';
 import MarkdownBlocks from './MarkdownBlocks';
 import { useRehypeModules } from './rehype';
+import GenerativeMediaCard from './MediaWave/GenerativeMediaCard';
+import {
+  hasGenerateMediaFence,
+  splitGenerateMediaMessage,
+} from './MediaWave/mediaCommandParser';
 
 type TContentProps = {
   content: string;
@@ -45,6 +50,40 @@ const Markdown = memo(function Markdown({ content = '', isLatestMessage }: TCont
         <p className="relative">
           <span className={isLatestMessage ? 'result-thinking' : ''} />
         </p>
+      </div>
+    );
+  }
+
+  const mediaSegments = hasGenerateMediaFence(content)
+    ? splitGenerateMediaMessage(content)
+    : null;
+
+  if (mediaSegments) {
+    return (
+      <div className="space-y-2">
+        {mediaSegments.map((seg, idx) =>
+          seg.kind === 'media' ? (
+            <GenerativeMediaCard
+              key={seg.command.job_id ?? `media-${idx}`}
+              command={seg.command}
+              mode={seg.command.job_id ? 'job' : 'command'}
+              resolution={seg.resolution}
+              isSubmitting={streaming}
+            />
+          ) : (
+            <MarkdownErrorBoundary key={`md-${idx}`} content={seg.text} codeExecution={true}>
+              <MarkdownBlocks
+                content={seg.text}
+                streaming={streaming}
+                remarkPlugins={getRemarkPlugins(LaTeXParsing)}
+                rehypePlugins={getRehypePlugins(rehypeModules)}
+                components={getMarkdownComponents()}
+                animate={animate}
+                hydrated={hydratedRef.current}
+              />
+            </MarkdownErrorBoundary>
+          ),
+        )}
       </div>
     );
   }
