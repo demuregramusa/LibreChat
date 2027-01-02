@@ -3,6 +3,7 @@ import {
   hasGenerateMediaFence,
   inferMediaTypeFromToolName,
   isMediaToolName,
+  isPlaceholderMediaPrompt,
   isSafeMediaUrl,
   parseMediaCommand,
   splitGenerateMediaMessage,
@@ -80,7 +81,7 @@ describe('mediaCommandParser', () => {
     expect(mdImg?.mediaType).toBe('image');
   });
 
-  it('merges streaming generate-media fences with trailing markdown assets cleanly', () => {
+  it('merges streaming generate-media fences with trailing markdown assets cleanly and marks partial placeholders', () => {
     const streaming =
       '```generate-media\n{"command":"GENERATE_MEDIA","job_id":"gm_999","payload":{"media_type":"video","prompt":"Waves"}}\n```';
     expect(hasGenerateMediaFence(streaming)).toBe(true);
@@ -89,6 +90,7 @@ describe('mediaCommandParser', () => {
     expect(segsLive?.[0].kind).toBe('media');
     if (segsLive?.[0].kind === 'media') {
       expect(segsLive[0].command.job_id).toBe('gm_999');
+      expect(segsLive[0].command.isPlaceholder).toBeUndefined();
       expect(segsLive[0].resolution).toBeUndefined();
     }
 
@@ -106,6 +108,12 @@ describe('mediaCommandParser', () => {
     expect(segsPartial).toHaveLength(1);
     if (segsPartial?.[0].kind === 'media') {
       expect(segsPartial[0].command.payload.media_type).toBe('video');
+      expect(segsPartial[0].command.isPlaceholder).toBe(true);
+      expect(isPlaceholderMediaPrompt(segsPartial[0].command.payload.prompt)).toBe(true);
     }
+
+    expect(isPlaceholderMediaPrompt('   ')).toBe(true);
+    expect(isPlaceholderMediaPrompt('Generating media…')).toBe(true);
+    expect(isPlaceholderMediaPrompt('A golden retriever running on wet sand at dusk')).toBe(false);
   });
 });

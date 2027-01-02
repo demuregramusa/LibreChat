@@ -5,6 +5,7 @@ const { requireJwtAuth } = require('../middleware');
 const router = express.Router();
 const handlers = createMediaProxyHandlers();
 
+router.get('/health', handlers.health);
 router.post('/generate', requireJwtAuth, handlers.generate);
 router.post('/webhook', handlers.webhook);
 router.get('/jobs/:jobId', requireJwtAuth, handlers.getJob);

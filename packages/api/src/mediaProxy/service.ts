@@ -60,6 +60,16 @@ const JOB_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
 const MAX_JOBS = 500;
 const MAX_PROMPT_LEN = 4000;
 const ASPECT_SET = new Set<string>(MEDIA_ASPECT_RATIOS);
+const PLACEHOLDER_PROMPTS = new Set([
+  'preparing media request…',
+  'preparing media request...',
+  'generating media…',
+  'generating media...',
+]);
+
+function isPlaceholderPrompt(prompt: string): boolean {
+  return PLACEHOLDER_PROMPTS.has(prompt.trim().toLowerCase());
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -114,6 +124,13 @@ export function parseMediaCommand(input: unknown): ParseResult<MediaCommand> {
     if (!prompt || prompt.length > MAX_PROMPT_LEN) {
       return { ok: false, code: 'invalid_prompt', message: 'prompt must be 1–4000 characters.' };
     }
+    if (isPlaceholderPrompt(prompt)) {
+      return {
+        ok: false,
+        code: 'placeholder_prompt',
+        message: 'Refusing to generate media from an incomplete placeholder prompt.',
+      };
+    }
     const cfg = isRecord(p.config) ? p.config : {};
     const duration = normalizeDuration(cfg.duration_sec);
     return {
@@ -143,6 +160,13 @@ export function parseMediaCommand(input: unknown): ParseResult<MediaCommand> {
     }
     if (!prompt || prompt.length > MAX_PROMPT_LEN) {
       return { ok: false, code: 'invalid_prompt', message: 'prompt must be 1–4000 characters.' };
+    }
+    if (isPlaceholderPrompt(prompt)) {
+      return {
+        ok: false,
+        code: 'placeholder_prompt',
+        message: 'Refusing to generate media from an incomplete placeholder prompt.',
+      };
     }
     const cfg = isRecord(input.config) ? input.config : {};
     const duration = normalizeDuration(cfg.duration_sec ?? input.duration_sec);
@@ -383,10 +407,21 @@ function writeSse(res: Response, event: string, data: unknown, id?: number): voi
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
+function setNoStoreHeaders(res: Response): void {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
+}
+
 function initSseHeaders(res: Response): void {
   res.status(200);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Cache-Control', 'no-store, no-cache, no-transform');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   if (typeof res.flushHeaders === 'function') {
@@ -401,6 +436,7 @@ export interface MediaProxyDeps {
 }
 
 export interface MediaProxyHandlers {
+  health: (req: Request, res: Response) => void;
   generate: (req: Request, res: Response) => Promise<void>;
   webhook: (req: Request, res: Response) => void;
   getJob: (req: Request, res: Response) => Promise<void>;
@@ -408,10 +444,23 @@ export interface MediaProxyHandlers {
   store: MediaProxyStore;
 }
 
+const MAX_CONSECUTIVE_RELAY_ERRORS = 5;
+
 export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyHandlers {
   const getConfig = deps.getConfig ?? (() => resolveMediaProxyConfig());
   const fetchImpl = deps.fetchImpl ?? fetch;
   const store = deps.store ?? new MediaProxyStore();
+
+  const health = (_req: Request, res: Response): void => {
+    setNoStoreHeaders(res);
+    const cfg = getConfig();
+    res.status(200).json({
+      ok: true,
+      upstreamConfigured: Boolean(cfg.upstreamUrl && cfg.apiKey),
+      webhookConfigured: Boolean(cfg.webhookSecret),
+      cacheDisabled: true,
+    });
+  };
 
   const relayUpstreamJob = async (
     localJobId: string,
@@ -419,14 +468,31 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
     cfg: MediaProxyConfig,
   ): Promise<void> => {
     const statusUrl = `${cfg.upstreamUrl}/api/media-proxy/jobs/${encodeURIComponent(upstreamJobId)}`;
+    let consecutiveErrors = 0;
     for (let attempt = 0; attempt < 90; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 500 : 1500));
       let res: globalThis.Response;
       try {
         res = await fetchImpl(statusUrl, {
-          headers: { Authorization: `Bearer ${cfg.apiKey}` },
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${cfg.apiKey}`,
+            'Cache-Control': 'no-cache',
+            'X-Request-Id': localJobId,
+          },
         });
       } catch {
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= MAX_CONSECUTIVE_RELAY_ERRORS) {
+          store.update(localJobId, {
+            status: 'error',
+            stage: 'Upstream unreachable',
+            errorCode: 'upstream_unreachable',
+            errorStatus: 502,
+            errorMessage: 'Lost connection to the ChatDPI media orchestrator.',
+          });
+          return;
+        }
         continue;
       }
       if (!res.ok) {
@@ -440,8 +506,20 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
           });
           return;
         }
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= MAX_CONSECUTIVE_RELAY_ERRORS) {
+          store.update(localJobId, {
+            status: 'error',
+            stage: 'Upstream status error',
+            errorCode: `upstream_${res.status}`,
+            errorStatus: res.status,
+            errorMessage: `Media orchestrator returned HTTP ${res.status} repeatedly.`,
+          });
+          return;
+        }
         continue;
       }
+      consecutiveErrors = 0;
       const snap = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       if (!snap) {
         continue;
@@ -452,6 +530,16 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
       if (rawUrl) {
         const checked = validateSafeMediaAssetUrl(rawUrl);
         safeUrl = checked.ok ? checked.value : null;
+      }
+      if (status === 'complete' && !safeUrl) {
+        store.update(localJobId, {
+          status: 'error',
+          stage: 'Missing valid asset URL',
+          errorCode: 'missing_asset_url',
+          errorStatus: 502,
+          errorMessage: 'Media orchestrator completed without returning a valid asset URL.',
+        });
+        return;
       }
       store.update(localJobId, {
         status,
@@ -478,6 +566,7 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
   };
 
   const generate = async (req: Request, res: Response): Promise<void> => {
+    setNoStoreHeaders(res);
     const caller = getCaller(req);
     if (!caller) {
       res.status(401).json({ error: { code: 'unauthorized', message: 'Sign in to generate media.' } });
@@ -522,8 +611,11 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
       try {
         const upRes = await fetchImpl(`${cfg.upstreamUrl}/api/media-proxy/generate`, {
           method: 'POST',
+          cache: 'no-store',
           headers: {
             'Content-Type': 'application/json',
+            'Cache-Control': 'no-cache',
+            'X-Request-Id': job.jobId,
             Authorization: `Bearer ${cfg.apiKey}`,
           },
           body: JSON.stringify(cmd),
@@ -557,6 +649,7 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
   };
 
   const webhook = (req: Request, res: Response): void => {
+    setNoStoreHeaders(res);
     const cfg = getConfig();
     if (!cfg.webhookSecret) {
       res.status(503).json({
@@ -658,6 +751,7 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
   };
 
   const getJob = async (req: Request, res: Response): Promise<void> => {
+    setNoStoreHeaders(res);
     const caller = getCaller(req);
     if (!caller) {
       res.status(401).json({ error: { code: 'unauthorized', message: 'Sign in required.' } });
@@ -684,7 +778,13 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
       try {
         const upRes = await fetchImpl(
           `${cfg.upstreamUrl}/api/media-proxy/jobs/${encodeURIComponent(jobId)}`,
-          { headers: { Authorization: `Bearer ${cfg.apiKey}` } },
+          {
+            cache: 'no-store',
+            headers: {
+              Authorization: `Bearer ${cfg.apiKey}`,
+              'Cache-Control': 'no-cache',
+            },
+          },
         );
         const text = await upRes.text();
         res.status(upRes.status).type('application/json').send(text);
@@ -703,11 +803,13 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
   const events = async (req: Request, res: Response): Promise<void> => {
     const caller = getCaller(req);
     if (!caller) {
+      setNoStoreHeaders(res);
       res.status(401).json({ error: { code: 'unauthorized', message: 'Sign in required.' } });
       return;
     }
     const jobId = String(req.params.jobId ?? '');
     if (!isValidMediaJobId(jobId)) {
+      setNoStoreHeaders(res);
       res.status(400).json({ error: { code: 'invalid_job_id', message: 'Invalid jobId.' } });
       return;
     }
@@ -715,6 +817,7 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
     const local = store.get(jobId);
     if (local) {
       if (!caller.isAdmin && local.ownerUserId !== caller.userId) {
+        setNoStoreHeaders(res);
         res.status(403).json({ error: { code: 'forbidden', message: 'Access denied.' } });
         return;
       }
@@ -776,11 +879,17 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
         const upRes = await fetchImpl(
           `${cfg.upstreamUrl}/api/media-proxy/events/${encodeURIComponent(jobId)}`,
           {
-            headers: { Authorization: `Bearer ${cfg.apiKey}`, Accept: 'text/event-stream' },
+            cache: 'no-store',
+            headers: {
+              Authorization: `Bearer ${cfg.apiKey}`,
+              Accept: 'text/event-stream',
+              'Cache-Control': 'no-cache',
+            },
             signal: controller.signal,
           },
         );
         if (!upRes.ok || !upRes.body) {
+          setNoStoreHeaders(res);
           const text = await upRes.text().catch(() => '');
           res.status(upRes.status).type('application/json').send(text);
           return;
@@ -798,6 +907,7 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
         return;
       } catch {
         if (!res.headersSent) {
+          setNoStoreHeaders(res);
           res.status(502).json({
             error: { code: 'upstream_unreachable', message: 'Could not reach media event stream.' },
           });
@@ -808,8 +918,9 @@ export function createMediaProxyHandlers(deps: MediaProxyDeps = {}): MediaProxyH
       }
     }
 
+    setNoStoreHeaders(res);
     res.status(404).json({ error: { code: 'job_not_found', message: 'Media job not found.' } });
   };
 
-  return { generate, webhook, getJob, events, store };
+  return { health, generate, webhook, getJob, events, store };
 }

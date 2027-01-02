@@ -6,6 +6,7 @@ export interface CanonicalMediaCommand {
   command: 'GENERATE_MEDIA';
   job_id?: string;
   status?: 'queued' | 'processing' | 'complete' | 'error';
+  isPlaceholder?: boolean;
   payload: {
     media_type: MediaKind;
     prompt: string;
@@ -17,6 +18,18 @@ export interface CanonicalMediaCommand {
     };
     ui_instruction: 'trigger_wave_loading_animation';
   };
+}
+
+const PLACEHOLDER_PROMPTS = new Set([
+  'preparing media request…',
+  'preparing media request...',
+  'generating media…',
+  'generating media...',
+]);
+
+export function isPlaceholderMediaPrompt(prompt: string | null | undefined): boolean {
+  const normalized = (prompt ?? '').trim().toLowerCase();
+  return !normalized || PLACEHOLDER_PROMPTS.has(normalized);
 }
 
 export interface MediaResolution {
@@ -284,6 +297,7 @@ export function splitGenerateMediaMessage(content: string): MessageSegment[] | n
         command: {
           command: 'GENERATE_MEDIA',
           status: 'processing',
+          isPlaceholder: true,
           payload: {
             media_type: mediaType,
             prompt: 'Preparing media request…',
