@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiBaseUrl } from 'librechat-data-provider';
-import { Download, RefreshCw } from 'lucide-react';
-import GeminiMediaLoader from '../GeminiMediaLoader';
+import { GeminiMediaCard } from '../GeminiMediaLoader';
 import { extractMediaToolOutput, isSafeMediaUrl } from './mediaCommandParser';
 import type { CanonicalMediaCommand, MediaKind, MediaResolution } from './mediaCommandParser';
 import type { WaveStatus } from './WavyOceanLoader';
@@ -100,7 +99,6 @@ export default function GenerativeMediaCard({
   const [assetUrl, setAssetUrl] = useState<string | null>(
     resolved?.assetUrl && isSafeMediaUrl(resolved.assetUrl) ? resolved.assetUrl : null,
   );
-  const [modelUsed, setModelUsed] = useState<string | null>(resolved?.modelUsed ?? null);
   const [errorStatus, setErrorStatus] = useState<number | null>(resolved?.errorStatus ?? null);
   const [errorMessage, setErrorMessage] = useState<string | null>(resolved?.errorMessage ?? null);
 
@@ -127,9 +125,6 @@ export default function GenerativeMediaCard({
       }
       if (snap.assetUrl && isSafeMediaUrl(snap.assetUrl)) {
         setAssetUrl(snap.assetUrl);
-      }
-      if (snap.modelUsed) {
-        setModelUsed(snap.modelUsed);
       }
       if (snap.status === 'complete') {
         setErrorMessage(null);
@@ -252,9 +247,6 @@ export default function GenerativeMediaCard({
       cleanup();
       setStatus('complete');
       setAssetUrl(resolved.assetUrl);
-      if (resolved.modelUsed) {
-        setModelUsed(resolved.modelUsed);
-      }
     } else if (resolved.status === 'error') {
       cleanup();
       setStatus('error');
@@ -294,62 +286,42 @@ export default function GenerativeMediaCard({
     return cleanup;
   }, [applySnapshot, cacheKey, cleanup, command.job_id, mode, resolved, subscribeToJob, triggerGeneration]);
 
+  const handleDownload = useCallback(() => {
+    if (!assetUrl || typeof document === 'undefined') {
+      return;
+    }
+    const anchor = document.createElement('a');
+    anchor.href = assetUrl;
+    anchor.download = '';
+    anchor.rel = 'noopener noreferrer';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }, [assetUrl]);
+
   return (
     <div
-      className="my-2.5 w-full max-w-2xl space-y-2 rounded-2xl border border-border-light bg-surface-secondary p-3 shadow-sm"
+      className="my-2 w-full"
       data-media-wave-card={mediaType}
       data-wave-status={status}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
-        <span className="font-semibold text-text-primary">
-          {mediaType === 'video' ? 'Video Generation' : 'Image Generation'} &middot; {aspectRatio}{' '}
-          &middot; {command.payload.config.style}
-        </span>
-        {modelUsed ? (
-          <span className="rounded-full bg-surface-tertiary px-2.5 py-0.5 font-medium text-text-secondary">
-            {modelUsed}
-          </span>
-        ) : null}
-      </div>
-
-      <GeminiMediaLoader
+      <GeminiMediaCard
         kind={mediaType}
         aspectRatio={aspectRatio}
         src={status === 'complete' && assetUrl ? assetUrl : null}
         alt={command.payload.prompt}
+        isLoading={status === 'queued' || status === 'processing'}
         statusText={stage || undefined}
         errorMessage={status === 'error' ? errorMessage : null}
         errorStatus={errorStatus}
         onRetry={mode === 'tool' ? undefined : () => void triggerGeneration(true)}
+        onRegenerate={
+          status === 'complete' && assetUrl && mode !== 'tool'
+            ? () => void triggerGeneration(true)
+            : undefined
+        }
+        onDownload={status === 'complete' && assetUrl ? handleDownload : undefined}
       />
-
-      {status === 'complete' && assetUrl ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <p className="min-w-0 flex-1 truncate text-xs text-text-secondary">
-            {command.payload.prompt}
-          </p>
-          <div className="flex shrink-0 items-center gap-2">
-            {mode !== 'tool' ? (
-              <button
-                type="button"
-                onClick={() => void triggerGeneration(true)}
-                className="inline-flex items-center gap-1 rounded-full border border-border-medium bg-surface-primary px-3 py-1 text-xs font-medium text-text-primary transition hover:bg-surface-hover"
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                Regenerate
-              </button>
-            ) : null}
-            <a
-              href={assetUrl}
-              download
-              className="inline-flex items-center gap-1 rounded-full bg-[#165FD0] px-3 py-1 text-xs font-semibold text-white transition hover:bg-[#124EB0]"
-            >
-              <Download className="size-3.5" aria-hidden="true" />
-              Download
-            </a>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

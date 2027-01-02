@@ -1,53 +1,62 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
+  GeminiMediaCard,
   GeminiMediaLoader,
+  aspectStyle,
   isMediaShimmerToolName,
   renderMediaToolShimmer,
 } from '../GeminiMediaLoader';
 
-describe('GeminiMediaLoader', () => {
-  it('renders image shimmer placeholder with exact copy, rounded-3xl, and aspect-square', () => {
-    render(<GeminiMediaLoader kind="image" />);
+describe('GeminiMediaCard & GeminiMediaLoader', () => {
+  it('computes dynamic CSS aspectRatio without max-width box traps', () => {
+    expect(aspectStyle('image')).toEqual({ aspectRatio: '1 / 1' });
+    expect(aspectStyle('video')).toEqual({ aspectRatio: '16 / 9' });
+    expect(aspectStyle('image', '4:3')).toEqual({ aspectRatio: '4 / 3' });
+    expect(aspectStyle('image', '21:9')).toEqual({ aspectRatio: '21 / 9' });
+    expect(aspectStyle('video', '9:16')).toEqual({ aspectRatio: '9 / 16' });
+    expect(aspectStyle('image', 'invalid')).toEqual({ aspectRatio: '1 / 1' });
+  });
+
+  it('renders full-width loading frame with data-state="loading" and zero max-w-[420px] clamp', () => {
+    render(<GeminiMediaCard kind="image" />);
     expect(screen.getByText('Creating your image...')).toBeInTheDocument();
-    const status = screen.getByRole('status', { name: 'Generating image' });
-    expect(status).toHaveClass('gemini-media-skeleton', 'rounded-3xl', 'max-w-[420px]', 'aspect-square');
-    expect(status).toHaveAttribute('aria-busy', 'true');
+    const frame = screen.getByRole('status', { name: 'Generating image' });
+    expect(frame).toHaveClass('gemini-media-frame');
+    expect(frame).toHaveAttribute('data-state', 'loading');
+    expect(frame).not.toHaveClass('max-w-[420px]');
+    expect(frame).toHaveStyle({ aspectRatio: '1 / 1' });
   });
 
-  it('renders video shimmer placeholder with aspect-video and max-w-[560px]', () => {
-    render(<GeminiMediaLoader kind="video" aspectRatio="16:9" />);
-    expect(screen.getByText('Generating your video...')).toBeInTheDocument();
-    const status = screen.getByRole('status', { name: 'Generating video' });
-    expect(status).toHaveClass('gemini-media-skeleton', 'rounded-3xl', 'max-w-[560px]', 'aspect-video');
-  });
-
-  it('applies 9:16 portrait width cap without colliding with max-w-[560px]', () => {
-    render(<GeminiMediaLoader kind="video" aspectRatio="9:16" />);
-    const status = screen.getByRole('status', { name: 'Generating video' });
-    expect(status).toHaveClass('aspect-[9/16]', 'max-w-[320px]');
-    expect(status).not.toHaveClass('max-w-[560px]');
-  });
-
-  it('fades in image and removes loading status once media URL is provided', () => {
+  it('switches frame to data-state="ready" on image load and shows compact external actions', () => {
+    const onRegenerate = jest.fn();
+    const onDownload = jest.fn();
     render(
-      <GeminiMediaLoader
+      <GeminiMediaCard
         kind="image"
-        aspectRatio="4:3"
+        aspectRatio="16:9"
         src="https://platform.demuregram.org/api/media/assets/img_123"
         alt="Sunset harbor"
+        onRegenerate={onRegenerate}
+        onDownload={onDownload}
       />,
     );
-    expect(screen.queryByText('Creating your image...')).not.toBeInTheDocument();
     const img = screen.getByAltText('Sunset harbor');
-    expect(img).toHaveClass('opacity-0', 'transition-opacity', 'duration-500', 'ease-out');
+    const frame = img.parentElement as HTMLElement;
+    expect(frame).toHaveAttribute('data-state', 'loading');
     fireEvent.load(img);
-    expect(img).toHaveAttribute('data-loaded', 'true');
+    expect(frame).toHaveAttribute('data-state', 'ready');
+    expect(img).toHaveClass('opacity-100');
+    expect(screen.queryByText('Creating your image...')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(onRegenerate).toHaveBeenCalledTimes(1);
+    expect(onDownload).toHaveBeenCalledTimes(1);
   });
 
-  it('fades in video on loadedData', () => {
+  it('switches video frame to data-state="ready" on loadedData', () => {
     const { container } = render(
-      <GeminiMediaLoader
+      <GeminiMediaCard
         kind="video"
         src="https://platform.demuregram.org/api/media/assets/vid_456.mp4"
       />,
@@ -56,11 +65,12 @@ describe('GeminiMediaLoader', () => {
     expect(video).not.toBeNull();
     if (video) {
       fireEvent.loadedData(video);
-      expect(video).toHaveAttribute('data-loaded', 'true');
+      expect(video.parentElement).toHaveAttribute('data-state', 'ready');
+      expect(video).toHaveClass('opacity-100');
     }
   });
 
-  it('shows honest error alert and retry button', () => {
+  it('renders error alert with flat error state and retry button', () => {
     const onRetry = jest.fn();
     render(
       <GeminiMediaLoader
@@ -70,8 +80,10 @@ describe('GeminiMediaLoader', () => {
         onRetry={onRetry}
       />,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent('Credits required for this generation');
-    expect(screen.getByRole('alert')).toHaveTextContent('Quota exhausted');
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveAttribute('data-state', 'error');
+    expect(alert).toHaveTextContent('Credits required for this generation');
+    expect(alert).toHaveTextContent('Quota exhausted');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
@@ -97,7 +109,9 @@ describe('renderMediaToolShimmer', () => {
     });
     expect(pending).not.toBeNull();
     render(<>{pending}</>);
-    expect(screen.getByRole('status', { name: 'Generating video' })).toHaveClass('aspect-[9/16]');
+    expect(screen.getByRole('status', { name: 'Generating video' })).toHaveStyle({
+      aspectRatio: '9 / 16',
+    });
 
     const duplicate = renderMediaToolShimmer({
       name: 'dalle',
@@ -109,7 +123,7 @@ describe('renderMediaToolShimmer', () => {
     expect(duplicate).toBeNull();
   });
 
-  it('extracts completed URLs when no attachment card is rendered', () => {
+  it('extracts completed URLs cleanly when no attachment card is rendered', () => {
     const done = renderMediaToolShimmer({
       name: 'gemini_image',
       args: { aspect_ratio: '4:3' },
