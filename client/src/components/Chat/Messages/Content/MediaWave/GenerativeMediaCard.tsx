@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiBaseUrl } from 'librechat-data-provider';
 import { Download, RefreshCw } from 'lucide-react';
-import WavyOceanLoader from './WavyOceanLoader';
+import GeminiMediaLoader from '../GeminiMediaLoader';
 import { extractMediaToolOutput, isSafeMediaUrl } from './mediaCommandParser';
 import type { CanonicalMediaCommand, MediaKind, MediaResolution } from './mediaCommandParser';
 import type { WaveStatus } from './WavyOceanLoader';
@@ -95,9 +95,8 @@ export default function GenerativeMediaCard({
     return 'processing';
   });
   const [stage, setStage] = useState<string>(
-    mediaType === 'video' ? 'Synthesizing video waves…' : 'Rendering image…',
+    mediaType === 'video' ? 'Generating your video...' : 'Creating your image...',
   );
-  const [progressPct, setProgressPct] = useState<number>(22);
   const [assetUrl, setAssetUrl] = useState<string | null>(
     resolved?.assetUrl && isSafeMediaUrl(resolved.assetUrl) ? resolved.assetUrl : null,
   );
@@ -125,9 +124,6 @@ export default function GenerativeMediaCard({
       setStatus(snap.status);
       if (snap.stage) {
         setStage(snap.stage);
-      }
-      if (typeof snap.progressPct === 'number') {
-        setProgressPct(snap.progressPct);
       }
       if (snap.assetUrl && isSafeMediaUrl(snap.assetUrl)) {
         setAssetUrl(snap.assetUrl);
@@ -210,7 +206,6 @@ export default function GenerativeMediaCard({
       cleanup();
       setStatus('queued');
       setStage('Sending GENERATE_MEDIA command…');
-      setProgressPct(14);
       setAssetUrl(null);
       setErrorMessage(null);
       setErrorStatus(null);
@@ -260,7 +255,6 @@ export default function GenerativeMediaCard({
       if (resolved.modelUsed) {
         setModelUsed(resolved.modelUsed);
       }
-      setProgressPct(100);
     } else if (resolved.status === 'error') {
       cleanup();
       setStatus('error');
@@ -304,6 +298,7 @@ export default function GenerativeMediaCard({
     <div
       className="my-2.5 w-full max-w-2xl space-y-2 rounded-2xl border border-border-light bg-surface-secondary p-3 shadow-sm"
       data-media-wave-card={mediaType}
+      data-wave-status={status}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
         <span className="font-semibold text-text-primary">
@@ -317,35 +312,16 @@ export default function GenerativeMediaCard({
         ) : null}
       </div>
 
-      <WavyOceanLoader
-        status={status}
-        mediaType={mediaType}
-        stageLabel={stage}
-        progressPct={progressPct}
+      <GeminiMediaLoader
+        kind={mediaType}
         aspectRatio={aspectRatio}
-        errorMessage={errorMessage}
+        src={status === 'complete' && assetUrl ? assetUrl : null}
+        alt={command.payload.prompt}
+        statusText={stage || undefined}
+        errorMessage={status === 'error' ? errorMessage : null}
         errorStatus={errorStatus}
         onRetry={mode === 'tool' ? undefined : () => void triggerGeneration(true)}
-      >
-        {assetUrl && mediaType === 'image' ? (
-          <img
-            src={assetUrl}
-            alt={command.payload.prompt}
-            className="h-full w-full object-cover"
-          />
-        ) : null}
-        {assetUrl && mediaType === 'video' ? (
-          <video
-            src={assetUrl}
-            controls
-            playsInline
-            autoPlay
-            loop
-            muted
-            className="h-full w-full object-cover"
-          />
-        ) : null}
-      </WavyOceanLoader>
+      />
 
       {status === 'complete' && assetUrl ? (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">

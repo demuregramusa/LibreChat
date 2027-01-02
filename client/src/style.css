@@ -2181,3 +2181,87 @@ html[data-input-modality='keyboard']
 .ReactVirtualized__Grid {
   direction: inherit !important;
 }
+
+/* Gemini-style animated gradient shimmer */
+@keyframes gemini-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.gemini-media-skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  background-color: #f0f4f9;
+  background-image: linear-gradient(
+    90deg,
+    #f0f4f9 0%,
+    #d3e3fd 25%,
+    #e8def8 50%,
+    #d3e3fd 75%,
+    #f0f4f9 100%
+  );
+  background-size: 200% 100%;
+  animation: gemini-shimmer 2s linear infinite;
+}
+
+/* Dark-theme tuning for GeminiMediaLoader */
+.dark .gemini-media-skeleton,
+html[data-theme="dark"] .gemini-media-skeleton {
+  background-color: #161b26;
+  background-image: linear-gradient(
+    90deg,
+    #161b26 0%,
+    #243656 24%,
+    #352954 50%,
+    #1e4263 76%,
+    #161b26 100%
+  );
+  background-size: 200% 100%;
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.14);
+}
+
+@keyframes gemini-sparkle-pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.92) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08) rotate(18deg);
+  }
+}
+
+.gemini-sparkle {
+  animation: gemini-sparkle-pulse 2s ease-in-out infinite;
+}
+
+.dark .gemini-sparkle,
+html[data-theme="dark"] .gemini-sparkle {
+  color: #7cacf8;
+  filter: drop-shadow(0 0 6px rgba(124, 172, 248, 0.35));
+}
+
+/* Accessibility: disable shimmer & sparkle motion when requested */
+@media (prefers-reduced-motion: reduce) {
+  .gemini-media-skeleton {
+    animation: none !important;
+    background-position: 50% 0 !important;
+  }
+
+  .gemini-sparkle {
+    animation: none !important;
+    opacity: 0.9 !important;
+    transform: none !important;
+  }
+
+  .gemini-media-skeleton video,
+  .gemini-media-skeleton img {
+    transition: none !important;
+  }
+}
