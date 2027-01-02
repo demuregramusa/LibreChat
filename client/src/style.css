@@ -2182,7 +2182,7 @@ html[data-input-modality='keyboard']
   direction: inherit !important;
 }
 
-/* Gemini-style animated gradient shimmer */
+/* Gemini-style animated gradient shimmer (loading-only gradient, zero bleed when ready) */
 @keyframes gemini-shimmer {
   0% {
     background-position: -200% 0;
@@ -2192,11 +2192,21 @@ html[data-input-modality='keyboard']
   }
 }
 
-.gemini-media-skeleton {
-  position: relative;
+.gemini-media-frame {
+  width: 100%;
+  max-width: 100%;
+  border-radius: 20px;
   overflow: hidden;
-  border-radius: 24px;
   background-color: #f0f4f9;
+}
+
+.dark .gemini-media-frame,
+html[data-theme="dark"] .gemini-media-frame {
+  background-color: #161b26;
+}
+
+/* Shimmer applies ONLY while actively generating */
+.gemini-media-frame[data-state="loading"] {
   background-image: linear-gradient(
     90deg,
     #f0f4f9 0%,
@@ -2209,10 +2219,8 @@ html[data-input-modality='keyboard']
   animation: gemini-shimmer 2s linear infinite;
 }
 
-/* Dark-theme tuning for GeminiMediaLoader */
-.dark .gemini-media-skeleton,
-html[data-theme="dark"] .gemini-media-skeleton {
-  background-color: #161b26;
+.dark .gemini-media-frame[data-state="loading"],
+html[data-theme="dark"] .gemini-media-frame[data-state="loading"] {
   background-image: linear-gradient(
     90deg,
     #161b26 0%,
@@ -2222,46 +2230,24 @@ html[data-theme="dark"] .gemini-media-skeleton {
     #161b26 100%
   );
   background-size: 200% 100%;
-  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.14);
+  animation: gemini-shimmer 2s linear infinite;
 }
 
-@keyframes gemini-sparkle-pulse {
-  0%,
-  100% {
-    opacity: 0.5;
-    transform: scale(0.92) rotate(0deg);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.08) rotate(18deg);
-  }
+/* Kill gradient & animation completely once media is ready or errored */
+.gemini-media-frame[data-state="ready"],
+.gemini-media-frame[data-state="error"] {
+  background-image: none !important;
+  animation: none !important;
 }
 
-.gemini-sparkle {
-  animation: gemini-sparkle-pulse 2s ease-in-out infinite;
-}
-
-.dark .gemini-sparkle,
-html[data-theme="dark"] .gemini-sparkle {
-  color: #7cacf8;
-  filter: drop-shadow(0 0 6px rgba(124, 172, 248, 0.35));
-}
-
-/* Accessibility: disable shimmer & sparkle motion when requested */
 @media (prefers-reduced-motion: reduce) {
-  .gemini-media-skeleton {
+  .gemini-media-frame[data-state="loading"] {
     animation: none !important;
     background-position: 50% 0 !important;
   }
 
-  .gemini-sparkle {
-    animation: none !important;
-    opacity: 0.9 !important;
-    transform: none !important;
-  }
-
-  .gemini-media-skeleton video,
-  .gemini-media-skeleton img {
+  .gemini-media-frame video,
+  .gemini-media-frame img {
     transition: none !important;
   }
 }

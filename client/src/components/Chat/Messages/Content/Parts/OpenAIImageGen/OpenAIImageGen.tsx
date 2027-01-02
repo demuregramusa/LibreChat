@@ -278,12 +278,13 @@ export default function OpenAIImageGen({
       </div>
       {isAgentStyle && !hideAttachments && (
         <div className="relative mb-2 flex w-full justify-start">
-          <div ref={containerRef} className="w-full max-w-lg">
+          <div ref={containerRef} className="w-full">
             {progress < 1 && !filepath && !cancelled && !reportsError && (
               <GeminiMediaLoader
                 kind="image"
                 aspectRatio={shimmerAspectRatio}
                 src={null}
+                isLoading
               />
             )}
             {filepath && (

@@ -1,21 +1,26 @@
-import React, { useEffect, useRef } from 'react';
-import type { ReactElement } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import type { CSSProperties, ReactElement } from 'react';
 
 export type MediaKind = 'image' | 'video';
 
-export interface GeminiMediaLoaderProps {
+export interface GeminiMediaCardProps {
   kind: MediaKind;
-  aspectRatio?: string;
   src?: string | null;
   alt?: string;
+  aspectRatio?: string;
+  isLoading?: boolean;
   statusText?: string;
   errorMessage?: string | null;
   errorStatus?: number | null;
+  onRegenerate?: () => void;
+  onDownload?: () => void;
   onRetry?: () => void;
   hideHeader?: boolean;
   className?: string;
   children?: React.ReactNode;
 }
+
+export type GeminiMediaLoaderProps = GeminiMediaCardProps;
 
 const IMAGE_TOOLS = new Set(['dalle', 'image_gen', 'generate_image', 'gemini_image']);
 const VIDEO_TOOLS = new Set(['veo', 'video_gen', 'generate_video', 'gemini_video']);
@@ -29,30 +34,19 @@ const NON_GENERATION_IMAGE_TOOLS = new Set([
   'upload_image',
 ]);
 
-function getAspectClass(kind: MediaKind, aspectRatio?: string): string {
-  switch (aspectRatio) {
-    case '16:9':
-      return 'aspect-video';
-    case '9:16':
-      return 'aspect-[9/16] max-w-[320px]';
-    case '4:3':
-      return 'aspect-[4/3]';
-    case '1:1':
-      return 'aspect-square';
-    case '4:5':
-      return 'aspect-[4/5] max-w-[360px]';
-    case '3:2':
-      return 'aspect-[3/2]';
-    default:
-      return kind === 'video' ? 'aspect-video' : 'aspect-square';
-  }
-}
+/**
+ * Matches Gemini API / Veo aspect ratio tokens (1:1, 16:9, 9:16, 4:3, 3:4, 3:2,
+ * 2:3, 4:5, 5:4, 21:9, 1:4, 4:1, 1:8, 8:1, etc.) dynamically with zero box traps.
+ */
+export function aspectStyle(kind: MediaKind, aspectRatio?: string): CSSProperties {
+  const ratio =
+    aspectRatio && /^\d+:\d+$/.test(aspectRatio.trim())
+      ? aspectRatio.trim().replace(':', ' / ')
+      : kind === 'video'
+        ? '16 / 9'
+        : '1 / 1';
 
-function getMaxWidthClass(kind: MediaKind, aspectRatio?: string): string {
-  if (aspectRatio === '9:16' || aspectRatio === '4:5') {
-    return '';
-  }
-  return kind === 'video' ? 'max-w-[560px]' : 'max-w-[420px]';
+  return { aspectRatio: ratio };
 }
 
 export function isSafeShimmerUrl(raw: string | null | undefined): boolean {
@@ -80,105 +74,102 @@ export function isSafeShimmerUrl(raw: string | null | undefined): boolean {
   }
 }
 
-export function GeminiMediaLoader({
+export function GeminiMediaCard({
   kind,
-  aspectRatio,
   src,
   alt = 'Generated media',
+  aspectRatio,
+  isLoading = false,
   statusText,
   errorMessage,
   errorStatus,
+  onRegenerate,
+  onDownload,
   onRetry,
   hideHeader = false,
   className = '',
   children,
-}: GeminiMediaLoaderProps): ReactElement {
-  const isVideo = kind === 'video';
-  const aspectClass = getAspectClass(kind, aspectRatio);
-  const maxWidthClass = getMaxWidthClass(kind, aspectRatio);
+}: GeminiMediaCardProps): ReactElement {
   const safeSrc = src && isSafeShimmerUrl(src) ? src : null;
   const hasError = Boolean(errorMessage);
-  const isPending = !safeSrc && !hasError;
+  const [loaded, setLoaded] = useState(false);
 
   const imgRef = useRef<HTMLImageElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (!safeSrc) {
+      setLoaded(false);
       return;
     }
-    if (!isVideo && imgRef.current) {
-      if (imgRef.current.complete && imgRef.current.naturalWidth > 0) {
-        imgRef.current.dataset.loaded = 'true';
-      } else {
-        delete imgRef.current.dataset.loaded;
-      }
+    if (kind === 'image' && imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true);
+      return;
     }
-    if (isVideo && videoRef.current) {
-      if (videoRef.current.readyState >= 2) {
-        videoRef.current.dataset.loaded = 'true';
-      } else {
-        delete videoRef.current.dataset.loaded;
-      }
+    if (kind === 'video' && videoRef.current && videoRef.current.readyState >= 2) {
+      setLoaded(true);
+      return;
     }
-  }, [isVideo, safeSrc]);
+    setLoaded(false);
+  }, [kind, safeSrc]);
+
+  const isReady = Boolean(safeSrc && loaded && !hasError);
+  const showShimmer = !hasError && (isLoading || !safeSrc || !loaded);
+  const frameState = hasError ? 'error' : isReady ? 'ready' : 'loading';
+  const handleRetry = onRetry ?? onRegenerate;
 
   return (
-    <div className={`my-2 flex flex-col gap-2 ${className}`.trim()}>
-      {isPending && !hideHeader && (
-        <div className="text-text-secondary flex items-center gap-2 text-sm">
-          <svg
-            className="gemini-sparkle h-4 w-4 text-blue-500"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2L12 2Z" />
-          </svg>
+    <div className={`my-2 w-full ${className}`.trim()}>
+      {showShimmer && !hideHeader && (
+        <div className="text-text-secondary mb-2 flex items-center gap-2 text-sm">
+          <span className="inline-block h-2 w-2 rounded-full bg-blue-500 motion-safe:animate-pulse" />
           <span>
-            {statusText ?? (isVideo ? 'Generating your video...' : 'Creating your image...')}
+            {statusText ?? (kind === 'video' ? 'Generating your video...' : 'Creating your image...')}
           </span>
         </div>
       )}
 
       <div
-        className={`gemini-media-skeleton relative w-full overflow-hidden rounded-3xl ${maxWidthClass} ${aspectClass}`.trim()}
-        role={isPending ? 'status' : hasError ? 'alert' : undefined}
-        aria-busy={isPending ? true : undefined}
-        aria-live={isPending ? 'polite' : undefined}
-        aria-label={isPending ? (isVideo ? 'Generating video' : 'Generating image') : undefined}
+        className="gemini-media-frame relative"
+        data-state={frameState}
         data-gemini-media-loader={kind}
-        data-loader-state={hasError ? 'error' : isPending ? 'loading' : 'ready'}
+        style={aspectStyle(kind, aspectRatio)}
+        role={showShimmer ? 'status' : hasError ? 'alert' : undefined}
+        aria-busy={showShimmer ? true : undefined}
+        aria-live={showShimmer ? 'polite' : undefined}
+        aria-label={showShimmer ? (kind === 'video' ? 'Generating video' : 'Generating image') : undefined}
       >
-        {safeSrc && isVideo && (
+        {safeSrc && kind === 'image' && !hasError && (
+          <img
+            ref={imgRef}
+            src={safeSrc}
+            alt={alt}
+            onLoad={() => setLoaded(true)}
+            onError={() => setLoaded(false)}
+            className={`block h-full w-full object-cover transition-opacity duration-300 ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        )}
+
+        {safeSrc && kind === 'video' && !hasError && (
           <video
             ref={videoRef}
             src={safeSrc}
             controls
             playsInline
-            className="h-full w-full object-cover opacity-0 transition-opacity duration-500 ease-out data-[loaded=true]:opacity-100"
-            onLoadedData={(e) => {
-              e.currentTarget.dataset.loaded = 'true';
-            }}
-          />
-        )}
-
-        {safeSrc && !isVideo && (
-          <img
-            ref={imgRef}
-            src={safeSrc}
-            alt={alt}
-            className="h-full w-full object-cover opacity-0 transition-opacity duration-500 ease-out data-[loaded=true]:opacity-100"
-            onLoad={(e) => {
-              e.currentTarget.dataset.loaded = 'true';
-            }}
+            onLoadedData={() => setLoaded(true)}
+            onError={() => setLoaded(false)}
+            className={`block h-full w-full object-cover transition-opacity duration-300 ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         )}
 
         {!safeSrc && !hasError && children}
 
         {hasError && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0f172a] p-6 text-center text-white">
+          <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#161b26] p-6 text-center text-white">
             <div className="space-y-1">
               <p className="text-sm font-semibold">
                 {errorStatus === 402
@@ -189,11 +180,11 @@ export function GeminiMediaLoader({
               </p>
               <p className="max-w-md text-xs leading-relaxed text-slate-300">{errorMessage}</p>
             </div>
-            {onRetry ? (
+            {handleRetry ? (
               <button
                 type="button"
-                onClick={onRetry}
-                className="inline-flex items-center gap-1.5 rounded-full bg-blue-500 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-400"
+                onClick={handleRetry}
+                className="rounded-full bg-blue-500 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-400"
               >
                 Try again
               </button>
@@ -201,8 +192,36 @@ export function GeminiMediaLoader({
           </div>
         )}
       </div>
+
+      {isReady && (onRegenerate || onDownload) && (
+        <div className="mt-2 flex items-center gap-2">
+          {onRegenerate && (
+            <button
+              type="button"
+              onClick={onRegenerate}
+              className="border-border-light hover:bg-surface-hover rounded-full border px-3 py-1 text-xs font-medium"
+            >
+              Regenerate
+            </button>
+          )}
+          {onDownload && (
+            <button
+              type="button"
+              onClick={onDownload}
+              className="border-border-light hover:bg-surface-hover rounded-full border px-3 py-1 text-xs font-medium"
+            >
+              Download
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+/** Backwards-compatible alias delegating to the full-width GeminiMediaCard. */
+export function GeminiMediaLoader(props: GeminiMediaLoaderProps): ReactElement {
+  return <GeminiMediaCard {...props} />;
 }
 
 function parseArgs(args: unknown): Record<string, unknown> {
@@ -265,10 +284,10 @@ function isPendingOutput(output: unknown): boolean {
 }
 
 function inferAspectRatio(args: Record<string, unknown>): string | undefined {
-  if (typeof args.aspectRatio === 'string' && args.aspectRatio.trim()) {
+  if (typeof args.aspectRatio === 'string' && /^\d+:\d+$/.test(args.aspectRatio.trim())) {
     return args.aspectRatio.trim();
   }
-  if (typeof args.aspect_ratio === 'string' && args.aspect_ratio.trim()) {
+  if (typeof args.aspect_ratio === 'string' && /^\d+:\d+$/.test(args.aspect_ratio.trim())) {
     return args.aspect_ratio.trim();
   }
   if (typeof args.size === 'string') {
@@ -277,24 +296,16 @@ function inferAspectRatio(args: Record<string, unknown>): string | undefined {
     const h = Number.parseInt(rawH ?? '', 10);
     if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
       const ratio = w / h;
-      if (Math.abs(ratio - 16 / 9) < 0.12) {
-        return '16:9';
-      }
-      if (Math.abs(ratio - 9 / 16) < 0.08) {
-        return '9:16';
-      }
-      if (Math.abs(ratio - 4 / 3) < 0.1) {
-        return '4:3';
-      }
-      if (Math.abs(ratio - 3 / 2) < 0.1) {
-        return '3:2';
-      }
-      if (Math.abs(ratio - 4 / 5) < 0.08) {
-        return '4:5';
-      }
-      if (Math.abs(ratio - 1) < 0.1) {
-        return '1:1';
-      }
+      if (Math.abs(ratio - 21 / 9) < 0.15) return '21:9';
+      if (Math.abs(ratio - 16 / 9) < 0.12) return '16:9';
+      if (Math.abs(ratio - 9 / 16) < 0.08) return '9:16';
+      if (Math.abs(ratio - 4 / 3) < 0.1) return '4:3';
+      if (Math.abs(ratio - 3 / 4) < 0.08) return '3:4';
+      if (Math.abs(ratio - 3 / 2) < 0.1) return '3:2';
+      if (Math.abs(ratio - 2 / 3) < 0.08) return '2:3';
+      if (Math.abs(ratio - 5 / 4) < 0.08) return '5:4';
+      if (Math.abs(ratio - 4 / 5) < 0.08) return '4:5';
+      if (Math.abs(ratio - 1) < 0.1) return '1:1';
     }
   }
   return undefined;
@@ -348,12 +359,13 @@ export function renderMediaToolShimmer(params: {
   }
 
   return (
-    <GeminiMediaLoader
+    <GeminiMediaCard
       kind={isVideo ? 'video' : 'image'}
       aspectRatio={aspectRatio}
       src={mediaUrl}
+      isLoading={stillPending}
     />
   );
 }
 
-export default GeminiMediaLoader;
+export default GeminiMediaCard;
