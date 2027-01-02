@@ -16,6 +16,14 @@ type TContentProps = {
   isLatestMessage: boolean;
 };
 
+function hashPromptKey(prompt: string): string {
+  let hash = 5381;
+  for (let i = 0; i < prompt.length; i += 1) {
+    hash = ((hash << 5) + hash) ^ prompt.charCodeAt(i);
+  }
+  return `${prompt.length}-${(hash >>> 0).toString(36)}`;
+}
+
 const Markdown = memo(function Markdown({ content = '', isLatestMessage }: TContentProps) {
   const { useMessage, useLaTeXParsing, useSmoothStreaming } = useMessagePartsHost();
   const { isSubmitting = false } = useMessage();
@@ -64,7 +72,12 @@ const Markdown = memo(function Markdown({ content = '', isLatestMessage }: TCont
         {mediaSegments.map((seg, idx) =>
           seg.kind === 'media' ? (
             <GenerativeMediaCard
-              key={seg.command.job_id ?? `media-${idx}`}
+              key={
+                seg.command.job_id ??
+                (seg.command.isPlaceholder
+                  ? `media-pending-${idx}`
+                  : `media-${idx}-${seg.command.payload.media_type}-${hashPromptKey(seg.command.payload.prompt)}`)
+              }
               command={seg.command}
               mode={seg.command.job_id ? 'job' : 'command'}
               resolution={seg.resolution}

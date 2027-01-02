@@ -181,5 +181,90 @@ describe('mediaProxy service', () => {
       jobRes as never,
     );
     expect(jobOut.statusCode).toBe(403);
+    expect(jobOut.headers['cache-control']).toContain('no-store');
+    expect(jobOut.headers['cdn-cache-control']).toBe('no-store');
+    expect(jobOut.headers['cloudflare-cdn-cache-control']).toBe('no-store');
+  });
+
+  it('rejects streaming placeholder prompts, exposes no-store health, and creates distinct job IDs', async () => {
+    expect(
+      parseMediaCommand({
+        command: 'GENERATE_MEDIA',
+        payload: {
+          media_type: 'image',
+          prompt: 'Preparing media request…',
+          config: { aspect_ratio: '16:9', motion_score: 5, style: 'cinematic' },
+          ui_instruction: 'trigger_wave_loading_animation',
+        },
+      }).ok,
+    ).toBe(false);
+
+    const store = new MediaProxyStore();
+    const seenPrompts: string[] = [];
+    const handlers = createMediaProxyHandlers({
+      store,
+      getConfig: () => ({
+        upstreamUrl: 'https://platform.demuregram.org',
+        apiKey: 'sk-dpi-test',
+        webhookSecret: 'whsec-test',
+        publicBaseUrl: 'https://chat.demuregram.org/chat',
+      }),
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        const href = String(url);
+        if (href.endsWith('/api/media-proxy/generate')) {
+          const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+            payload?: { prompt?: string };
+          };
+          seenPrompts.push(parsedBody.payload?.prompt ?? '');
+          return new Response(
+            JSON.stringify({ jobId: `gm_upstream_${seenPrompts.length}`, status: 'queued' }),
+            { status: 202, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ status: 'complete', assetUrl: null }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }) as typeof fetch,
+    });
+
+    const { res: healthRes, out: healthOut } = makeRes();
+    handlers.health({} as never, healthRes as never);
+    expect(healthOut.statusCode).toBe(200);
+    expect(healthOut.headers['cache-control']).toContain('no-store');
+    expect(healthOut.headers['cloudflare-cdn-cache-control']).toBe('no-store');
+    expect(healthOut.body).toEqual({
+      ok: true,
+      upstreamConfigured: true,
+      webhookConfigured: true,
+      cacheDisabled: true,
+    });
+
+    const { res: r1, out: o1 } = makeRes();
+    await handlers.generate(
+      {
+        user: { id: 'u1', role: 'USER' },
+        body: { tool: 'generate_media', type: 'image', prompt: 'Red lighthouse in fog' },
+      } as never,
+      r1 as never,
+    );
+    const { res: r2, out: o2 } = makeRes();
+    await handlers.generate(
+      {
+        user: { id: 'u1', role: 'USER' },
+        body: { tool: 'generate_media', type: 'image', prompt: 'Blue sailboat at sunset' },
+      } as never,
+      r2 as never,
+    );
+    const id1 = (o1.body as { jobId: string }).jobId;
+    const id2 = (o2.body as { jobId: string }).jobId;
+    expect(id1).not.toBe(id2);
+    expect(o1.headers['cache-control']).toContain('no-store');
+    expect(o2.headers['cache-control']).toContain('no-store');
+
+    await new Promise((r) => setTimeout(r, 650));
+    expect(seenPrompts).toEqual(['Red lighthouse in fog', 'Blue sailboat at sunset']);
+    expect(store.get(id1)?.status).toBe('error');
+    expect(store.get(id1)?.errorCode).toBe('missing_asset_url');
   });
 });

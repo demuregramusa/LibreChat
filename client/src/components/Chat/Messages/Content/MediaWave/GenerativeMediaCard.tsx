@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiBaseUrl } from 'librechat-data-provider';
 import { GeminiMediaCard } from '../GeminiMediaLoader';
-import { extractMediaToolOutput, isSafeMediaUrl } from './mediaCommandParser';
+import {
+  extractMediaToolOutput,
+  isPlaceholderMediaPrompt,
+  isSafeMediaUrl,
+} from './mediaCommandParser';
 import type { CanonicalMediaCommand, MediaKind, MediaResolution } from './mediaCommandParser';
 import type { WaveStatus } from './WavyOceanLoader';
 
@@ -27,7 +31,8 @@ export interface GenerativeMediaCardProps {
   isSubmitting?: boolean;
 }
 
-const SESSION_PREFIX = 'chatdpi_media_job_';
+const LEGACY_SESSION_PREFIX = 'chatdpi_media_job_';
+const MAX_TRANSIENT_POLL_ERRORS = 4;
 
 function apiUrl(path: string): string {
   const base = apiBaseUrl().replace(/\/+$/, '');
@@ -35,37 +40,41 @@ function apiUrl(path: string): string {
   return `${base}${normalized}`;
 }
 
-function cacheKeyForCommand(cmd: CanonicalMediaCommand): string {
-  return `${SESSION_PREFIX}${cmd.payload.media_type}:${cmd.payload.config.aspect_ratio}:${cmd.payload.config.style}:${cmd.payload.prompt.slice(0, 120)}`;
-}
-
-function readCachedSnapshot(key: string): JobSnapshot | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  try {
-    const raw = window.sessionStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as JobSnapshot) : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedSnapshot(key: string, snap: JobSnapshot): void {
+/** Purge legacy prompt-prefix cache entries so prior stale/wrong assets never reappear. */
+function purgeLegacyPromptCache(): void {
   if (typeof window === 'undefined') {
     return;
   }
   try {
-    window.sessionStorage.setItem(key, JSON.stringify(snap));
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const key = window.sessionStorage.key(i);
+      if (key && key.startsWith(LEGACY_SESSION_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      window.sessionStorage.removeItem(key);
+    }
   } catch {
-    /* ignore storage quota failures */
+    /* ignore storage access failures */
   }
+}
+
+function requestSignatureForCommand(cmd: CanonicalMediaCommand): string {
+  if (cmd.job_id) {
+    return `job:${cmd.job_id}`;
+  }
+  if (cmd.isPlaceholder || isPlaceholderMediaPrompt(cmd.payload.prompt)) {
+    return 'placeholder';
+  }
+  return `cmd:${cmd.payload.media_type}:${cmd.payload.config.aspect_ratio}:${cmd.payload.config.style}:${cmd.payload.prompt}`;
 }
 
 /**
  * Renders inline image/video generation right inside a LibreChat message bubble
- * with the Wavy Ocean loading overlay, SSE completion push, polling fallback,
- * and smooth Framer Motion dissolve-to-reveal.
+ * with the Gemini shimmer loading frame, SSE completion push, honest polling
+ * error handling, and zero prompt-prefix client caching.
  */
 export default function GenerativeMediaCard({
   command,
@@ -76,7 +85,11 @@ export default function GenerativeMediaCard({
 }: GenerativeMediaCardProps) {
   const mediaType = resolution?.mediaType ?? command.payload.media_type;
   const aspectRatio = command.payload.config.aspect_ratio;
-  const cacheKey = useMemo(() => cacheKeyForCommand(command), [command]);
+  const isPlaceholder = Boolean(
+    command.isPlaceholder ||
+      (mode !== 'job' && isPlaceholderMediaPrompt(command.payload.prompt)),
+  );
+  const requestSignature = useMemo(() => requestSignatureForCommand(command), [command]);
 
   const initialToolRes = useMemo(
     () => (mode === 'tool' ? extractMediaToolOutput(toolOutput) : null),
@@ -104,7 +117,11 @@ export default function GenerativeMediaCard({
 
   const esRef = useRef<EventSource | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const startedRef = useRef(false);
+  const startedSignatureRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    purgeLegacyPromptCache();
+  }, []);
 
   const cleanup = useCallback(() => {
     if (esRef.current) {
@@ -119,26 +136,36 @@ export default function GenerativeMediaCard({
 
   const applySnapshot = useCallback(
     (snap: JobSnapshot) => {
-      setStatus(snap.status);
       if (snap.stage) {
         setStage(snap.stage);
       }
-      if (snap.assetUrl && isSafeMediaUrl(snap.assetUrl)) {
-        setAssetUrl(snap.assetUrl);
-      }
       if (snap.status === 'complete') {
-        setErrorMessage(null);
-        setErrorStatus(null);
-        writeCachedSnapshot(cacheKey, snap);
+        if (snap.assetUrl && isSafeMediaUrl(snap.assetUrl)) {
+          setStatus('complete');
+          setAssetUrl(snap.assetUrl);
+          setErrorMessage(null);
+          setErrorStatus(null);
+        } else {
+          setStatus('error');
+          setAssetUrl(null);
+          setErrorStatus(502);
+          setErrorMessage('Media generation completed without a valid asset URL.');
+        }
         cleanup();
       } else if (snap.status === 'error') {
+        setStatus('error');
+        setAssetUrl(null);
         setErrorStatus(snap.errorStatus ?? null);
         setErrorMessage(snap.errorMessage ?? 'Media generation did not complete.');
-        writeCachedSnapshot(cacheKey, snap);
         cleanup();
+      } else {
+        setStatus(snap.status);
+        if (snap.assetUrl && isSafeMediaUrl(snap.assetUrl)) {
+          setAssetUrl(snap.assetUrl);
+        }
       }
     },
-    [cacheKey, cleanup],
+    [cleanup],
   );
 
   const startPolling = useCallback(
@@ -146,20 +173,49 @@ export default function GenerativeMediaCard({
       if (pollRef.current) {
         return;
       }
+      let transientErrors = 0;
       pollRef.current = setInterval(async () => {
         try {
-          const res = await fetch(apiUrl(statusPath), { credentials: 'include' });
+          const res = await fetch(apiUrl(statusPath), {
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { 'Cache-Control': 'no-cache' },
+          });
           if (!res.ok) {
+            if (res.status === 401 || res.status === 403 || res.status === 404) {
+              setStatus('error');
+              setAssetUrl(null);
+              setErrorStatus(res.status);
+              setErrorMessage(`Media job status check failed (HTTP ${res.status}).`);
+              cleanup();
+              return;
+            }
+            transientErrors += 1;
+            if (transientErrors >= MAX_TRANSIENT_POLL_ERRORS) {
+              setStatus('error');
+              setAssetUrl(null);
+              setErrorStatus(res.status);
+              setErrorMessage(`Media job polling failed repeatedly (HTTP ${res.status}).`);
+              cleanup();
+            }
             return;
           }
+          transientErrors = 0;
           const snap = (await res.json()) as JobSnapshot;
           applySnapshot(snap);
         } catch {
-          /* continue polling while transient errors resolve */
+          transientErrors += 1;
+          if (transientErrors >= MAX_TRANSIENT_POLL_ERRORS) {
+            setStatus('error');
+            setAssetUrl(null);
+            setErrorStatus(502);
+            setErrorMessage('Lost connection to LibreChat media-proxy while polling job status.');
+            cleanup();
+          }
         }
       }, 2000);
     },
-    [applySnapshot],
+    [applySnapshot, cleanup],
   );
 
   const subscribeToJob = useCallback(
@@ -189,56 +245,66 @@ export default function GenerativeMediaCard({
     [applySnapshot, cleanup, startPolling],
   );
 
-  const triggerGeneration = useCallback(
-    async (force = false) => {
-      if (force && typeof window !== 'undefined') {
-        try {
-          window.sessionStorage.removeItem(cacheKey);
-        } catch {
-          /* ignore */
-        }
-      }
-      cleanup();
-      setStatus('queued');
-      setStage('Sending GENERATE_MEDIA command…');
+  const triggerGeneration = useCallback(async () => {
+    if (isPlaceholder || isPlaceholderMediaPrompt(command.payload.prompt)) {
+      setStatus('error');
       setAssetUrl(null);
-      setErrorMessage(null);
-      setErrorStatus(null);
+      setErrorStatus(400);
+      setErrorMessage('Cannot generate media from an empty or incomplete prompt.');
+      return;
+    }
 
-      try {
-        const res = await fetch(apiUrl('/api/media-proxy/generate'), {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(command),
-        });
-        const data = (await res.json().catch(() => ({}))) as JobSnapshot & {
-          error?: { message?: string };
-        };
-        if (!res.ok || !data.jobId) {
-          setStatus('error');
-          setErrorStatus(res.status);
-          setErrorMessage(data.error?.message || `Media proxy returned HTTP ${res.status}.`);
-          return;
-        }
-        applySnapshot(data);
-        subscribeToJob(
-          data.stream_url || `/api/media-proxy/events/${data.jobId}`,
-          data.status_url || `/api/media-proxy/jobs/${data.jobId}`,
-        );
-      } catch {
+    cleanup();
+    setStatus('queued');
+    setStage(mediaType === 'video' ? 'Generating your video...' : 'Creating your image...');
+    setAssetUrl(null);
+    setErrorMessage(null);
+    setErrorStatus(null);
+
+    try {
+      const res = await fetch(apiUrl('/api/media-proxy/generate'), {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-cache',
+          'X-Request-Nonce': `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+        },
+        body: JSON.stringify({
+          command: command.command,
+          payload: command.payload,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as JobSnapshot & {
+        error?: { message?: string };
+      };
+      if (!res.ok || !data.jobId) {
         setStatus('error');
-        setErrorMessage('Could not reach LibreChat media-proxy.');
+        setAssetUrl(null);
+        setErrorStatus(res.status);
+        setErrorMessage(data.error?.message || `Media proxy returned HTTP ${res.status}.`);
+        return;
       }
-    },
-    [applySnapshot, cacheKey, cleanup, command, subscribeToJob],
-  );
+      applySnapshot(data);
+      subscribeToJob(
+        data.stream_url || `/api/media-proxy/events/${data.jobId}`,
+        data.status_url || `/api/media-proxy/jobs/${data.jobId}`,
+      );
+    } catch {
+      setStatus('error');
+      setAssetUrl(null);
+      setErrorStatus(502);
+      setErrorMessage('Could not reach LibreChat media-proxy.');
+    }
+  }, [applySnapshot, cleanup, command, isPlaceholder, mediaType, subscribeToJob]);
 
   // Sync resolved props (trailing markdown resolution or completed MCP tool output).
   useEffect(() => {
     if (!resolved) {
       if (mode === 'tool' && !isSubmitting && toolOutput !== undefined && toolOutput !== '') {
         setStatus('error');
+        setAssetUrl(null);
         setErrorMessage('Tool returned an unrecognized media output.');
       }
       return;
@@ -247,15 +313,18 @@ export default function GenerativeMediaCard({
       cleanup();
       setStatus('complete');
       setAssetUrl(resolved.assetUrl);
+      setErrorMessage(null);
+      setErrorStatus(null);
     } else if (resolved.status === 'error') {
       cleanup();
       setStatus('error');
+      setAssetUrl(null);
       setErrorStatus(resolved.errorStatus ?? null);
       setErrorMessage(resolved.errorMessage ?? 'Media generation did not complete.');
     }
   }, [cleanup, isSubmitting, mode, resolved, toolOutput]);
 
-  // Attach SSE stream for backend-issued jobs (`mode="job"`) or submit raw JSON commands (`mode="command"`).
+  // Attach SSE stream for backend-issued jobs (`mode="job"`) or submit real JSON commands (`mode="command"`).
   useEffect(() => {
     if (resolved) {
       return cleanup;
@@ -267,24 +336,21 @@ export default function GenerativeMediaCard({
       );
       return cleanup;
     }
-    if (mode === 'command' && !startedRef.current) {
-      startedRef.current = true;
-      const cached = readCachedSnapshot(cacheKey);
-      if (cached && (cached.status === 'complete' || cached.status === 'error')) {
-        applySnapshot(cached);
-        return cleanup;
-      }
-      if (cached?.jobId) {
-        subscribeToJob(
-          `/api/media-proxy/events/${cached.jobId}`,
-          `/api/media-proxy/jobs/${cached.jobId}`,
-        );
-        return cleanup;
-      }
-      void triggerGeneration(false);
+    if (mode === 'command' && !isPlaceholder && startedSignatureRef.current !== requestSignature) {
+      startedSignatureRef.current = requestSignature;
+      void triggerGeneration();
     }
     return cleanup;
-  }, [applySnapshot, cacheKey, cleanup, command.job_id, mode, resolved, subscribeToJob, triggerGeneration]);
+  }, [
+    cleanup,
+    command.job_id,
+    isPlaceholder,
+    mode,
+    requestSignature,
+    resolved,
+    subscribeToJob,
+    triggerGeneration,
+  ]);
 
   const handleDownload = useCallback(() => {
     if (!assetUrl || typeof document === 'undefined') {
@@ -292,12 +358,13 @@ export default function GenerativeMediaCard({
     }
     const anchor = document.createElement('a');
     anchor.href = assetUrl;
-    anchor.download = '';
+    const ext = mediaType === 'video' ? 'mp4' : 'png';
+    anchor.download = `chatdpi-${mediaType}-${Date.now()}.${ext}`;
     anchor.rel = 'noopener noreferrer';
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-  }, [assetUrl]);
+  }, [assetUrl, mediaType]);
 
   return (
     <div
@@ -309,15 +376,15 @@ export default function GenerativeMediaCard({
         kind={mediaType}
         aspectRatio={aspectRatio}
         src={status === 'complete' && assetUrl ? assetUrl : null}
-        alt={command.payload.prompt}
+        alt={isPlaceholder ? 'Preparing media request' : command.payload.prompt}
         isLoading={status === 'queued' || status === 'processing'}
         statusText={stage || undefined}
         errorMessage={status === 'error' ? errorMessage : null}
         errorStatus={errorStatus}
-        onRetry={mode === 'tool' ? undefined : () => void triggerGeneration(true)}
+        onRetry={mode === 'tool' || isPlaceholder ? undefined : () => void triggerGeneration()}
         onRegenerate={
-          status === 'complete' && assetUrl && mode !== 'tool'
-            ? () => void triggerGeneration(true)
+          status === 'complete' && assetUrl && mode !== 'tool' && !isPlaceholder
+            ? () => void triggerGeneration()
             : undefined
         }
         onDownload={status === 'complete' && assetUrl ? handleDownload : undefined}

@@ -418,6 +418,7 @@ const renderMediaWave: ToolRenderer = ({ toolCall, isSubmitting }) => {
   const parsed = parseMediaCommand(toolCall.args ?? '');
   const command = parsed ?? {
     command: 'GENERATE_MEDIA' as const,
+    isPlaceholder: true,
     payload: {
       media_type: inferMediaTypeFromToolName(toolCall.name),
       prompt: 'Generating media…',
