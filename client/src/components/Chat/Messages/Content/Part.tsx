@@ -60,6 +60,7 @@ import CodeAnalyze from './CodeAnalyze';
 import WebSearch from './WebSearch';
 import Image from './Image';
 import GenerativeMediaCard from './MediaWave/GenerativeMediaCard';
+import { isMediaShimmerToolName, renderMediaToolShimmer } from './GeminiMediaLoader';
 import {
   inferMediaTypeFromToolName,
   isMediaToolName,
@@ -438,6 +439,19 @@ const renderMediaWave: ToolRenderer = ({ toolCall, isSubmitting }) => {
   );
 };
 
+const renderMediaShimmer: ToolRenderer = (props) => {
+  const { toolCall, attachments, isSubmitting, hideAttachments } = props;
+  const hasAttachment = Boolean(attachments && attachments.length > 0 && !hideAttachments);
+  const shimmer = renderMediaToolShimmer({
+    name: toolCall.name,
+    args: toolCall.args,
+    output: toolCall.output,
+    isSubmitting,
+    hasAttachment,
+  });
+  return shimmer ?? renderDefaultTool(props);
+};
+
 /** Calls a name alone cannot route: programmatic bash by its arguments, handoffs by prefix. */
 const matchTool = ({ name, args }: AgentToolCall): ToolRenderer | undefined => {
   if (isBashProgrammaticToolCall(name, args)) {
@@ -445,6 +459,9 @@ const matchTool = ({ name, args }: AgentToolCall): ToolRenderer | undefined => {
   }
   if (isMediaToolName(name)) {
     return renderMediaWave;
+  }
+  if (isMediaShimmerToolName(name)) {
+    return renderMediaShimmer;
   }
   if (name?.startsWith(Constants.LC_TRANSFER_TO_)) {
     return renderHandoff;
@@ -570,6 +587,17 @@ const renderAssistantsToolCall: PartRenderers['parts'][ContentTypes.TOOL_CALL] =
         );
       }
       return null;
+    }
+
+    const mediaShimmer = renderMediaToolShimmer({
+      name: toolCall.function.name,
+      args: toolCall.function.arguments as string,
+      output: toolCall.function.output,
+      isSubmitting,
+      hasAttachment: Boolean(attachments && attachments.length > 0 && !hideAttachments),
+    });
+    if (mediaShimmer) {
+      return mediaShimmer;
     }
 
     return (

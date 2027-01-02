@@ -104,15 +104,16 @@ describe('OpenAIImageGen', () => {
     });
   });
 
-  describe('PixelCard visibility', () => {
-    it('shows PixelCard when progress < 1', () => {
+  describe('GeminiMediaLoader visibility', () => {
+    it('shows GeminiMediaLoader shimmer when progress < 1', () => {
       render(<OpenAIImageGen {...defaultProps} initialProgress={0.5} />);
-      expect(screen.getByTestId('pixel-card')).toBeInTheDocument();
+      expect(screen.getByRole('status', { name: 'Generating image' })).toBeInTheDocument();
+      expect(screen.getByText('Creating your image...')).toBeInTheDocument();
     });
 
-    it('hides PixelCard when progress >= 1', () => {
+    it('hides GeminiMediaLoader shimmer when progress >= 1', () => {
       render(<OpenAIImageGen {...defaultProps} initialProgress={1} isSubmitting={false} />);
-      expect(screen.queryByTestId('pixel-card')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Generating image' })).not.toBeInTheDocument();
     });
   });
 

@@ -130,7 +130,7 @@ describe('ImageGen - LGCY-01: Modern visual patterns', () => {
     expect(document.querySelector('.progress-circle')).toBeNull();
   });
 
-  it('renders PixelCard during agent-style image generation', () => {
+  it('renders GeminiMediaLoader shimmer during agent-style image generation', () => {
     renderImageGen({
       isSubmitting: true,
       initialProgress: 0.5,
@@ -138,7 +138,8 @@ describe('ImageGen - LGCY-01: Modern visual patterns', () => {
       args: '{"size":"1024x1024"}',
     });
 
-    expect(screen.getByTestId('pixel-card')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Generating image' })).toBeInTheDocument();
+    expect(screen.getByText('Creating your image...')).toBeInTheDocument();
   });
 });
 

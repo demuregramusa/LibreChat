@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { AGENT_STYLE_TOOLS } from '.';
-import { PixelCard } from '@librechat/client';
 import { useToolCallIntent, useProgress } from '@librechat/chat/react';
 import { ROW_GLYPH_SLOT, useToolPreparation } from '@librechat/chat/components';
+import GeminiMediaLoader from '../../GeminiMediaLoader';
 import type {
   TAttachment,
   TFile,
@@ -233,6 +233,21 @@ export default function OpenAIImageGen({
 
   const isInProgress = progress < 1 && !cancelled;
 
+  const shimmerAspectRatio =
+    typeof parsedArgs.aspectRatio === 'string'
+      ? parsedArgs.aspectRatio
+      : typeof parsedArgs.aspect_ratio === 'string'
+        ? parsedArgs.aspect_ratio
+        : origWidth && origHeight
+          ? origWidth / origHeight > 1.5
+            ? '16:9'
+            : origWidth / origHeight < 0.7
+              ? '9:16'
+              : origWidth / origHeight > 1.2
+                ? '4:3'
+                : '1:1'
+          : undefined;
+
   return (
     <>
       <span className="sr-only" aria-live="polite" aria-atomic="true">
@@ -264,13 +279,11 @@ export default function OpenAIImageGen({
       {isAgentStyle && !hideAttachments && (
         <div className="relative mb-2 flex w-full justify-start">
           <div ref={containerRef} className="w-full max-w-lg">
-            {dimensions.width !== 'auto' && progress < 1 && (
-              <PixelCard
-                variant="default"
-                progress={progress}
-                randomness={0.6}
-                width={dimensions.width}
-                height={dimensions.height}
+            {progress < 1 && !filepath && !cancelled && !reportsError && (
+              <GeminiMediaLoader
+                kind="image"
+                aspectRatio={shimmerAspectRatio}
+                src={null}
               />
             )}
             {filepath && (
